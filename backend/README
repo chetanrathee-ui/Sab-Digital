@@ -1,0 +1,98 @@
+# SabDigital profiles and hosting
+
+Use a Python host with persistent storage for the full site. Only files in `site/` and enabled profile pages are intended for the public. Keep `backend/`, `private/`, editable JSON, source images and backups outside the public directory. No web admin, accounts or remote profile writes are provided. Anyone with a profile URL can read its details, even if indexing is disabled.
+
+## Local preview
+
+Run these from the extracted project root in a terminal with Python 3.12.
+
+```sh
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install -r backend/requirements.txt
+python backend/server.py serve
+```
+
+On Windows activate with `.venv\Scripts\activate` instead. Visit http://127.0.0.1:8000/ and http://127.0.0.1:8000/p/sabdigital. The first run seeds a SabDigital contact. By default, data lives in `private/profiles.sqlite3`. For tests install `httpx==0.28.1` in that virtual environment, then run `python -m unittest discover -s backend`.
+
+## Publish and update contacts
+
+Obtain consent for all public details. Use a private file like `private/shop.json` with a name and company. Omit unused keys. The example uses illustrative data. Replace each included URL with a verified direct HTTPS destination. Use country codes and digits for phone numbers. Use an actual UPI ID only after confirming the intended recipient. Payment links open a compatible app and do not confirm a transaction.
+
+```json
+{
+  "name": "Example Owner",
+  "company": "Example Store",
+  "role": "Owner",
+  "phone": "919000000000",
+  "whatsapp": "919000000000",
+  "email": "contact@example.org",
+  "website": "https://example.org",
+  "instagram": "https://example.org/social",
+  "facebook": "https://example.org/page",
+  "linkedin": "https://example.org/business",
+  "youtube": "https://example.org/channel",
+  "maps": "https://example.org/map",
+  "reviews": "https://example.org/review",
+  "upi": "example@upi",
+  "photo": "photo.jpg",
+  "logo": "brand.png"
+}
+```
+
+Place optional JPEG, PNG or WebP images beside the JSON, up to 10 MB and 24 MP each. Only the converted small WebP images are published. Use one permanent slug per card, never reassign it. Use the same data directory, user and environment for provisioning and serving.
+
+```sh
+python backend/server.py create example-store private/shop.json
+python backend/server.py update example-store private/shop.json
+python backend/server.py disable example-store
+```
+
+After creating, open `/p/example-store` on the final HTTPS domain and verify every destination. Program that full URL as an NDEF URL record and encode the same URL in the printed QR. To generate a print-ready SVG with Node.js installed, run `node backend/qr.cjs https://example.org example-store` with your production origin and slug. This creates `example-store-qr.svg` in the current directory and refuses to overwrite an existing file. The tool only encodes the URL. Confirm the profile already exists. Test taps, scans and the contact download on real devices before issuing a card. Avoid printing preview URLs or local addresses. Updating replaces the entire profile, including its images, and reactivates a disabled card. The printed URL stays the same. Disabling unpublishes the page, photo, logo and vCard but retains the stored record. For a removal request, replace the record with a non-identifying name and company, disable it, remove the source files and account for earlier copies under the backup retention policy.
+
+## Production example
+
+1. Register an available domain, point its DNS to the host, configure mailbox service separately, and confirm customer links and business policies before launch.
+2. Run as a dedicated, non-root service account. Install the project under `/srv/sabdigital`. Make application code read-only to that account and create a private writable persistent `/var/lib/sabdigital` owned by it. Install dependencies in a virtual environment. Review updates and run a dependency audit in the target environment.
+3. Replace `example.org` in the examples. Configure the following systemd service. Leave SAB_BASE_URL unset on previews to discourage indexing, and restrict preview access separately. Enable analytics only if disclosed and wanted.
+
+```ini
+[Unit]
+Description=SabDigital
+After=network.target
+[Service]
+User=sabdigital
+WorkingDirectory=/srv/sabdigital
+Environment=SAB_BASE_URL=https://example.org
+Environment=SAB_DATA=/var/lib/sabdigital
+Environment=SAB_ANALYTICS=0
+ExecStart=/srv/sabdigital/.venv/bin/python backend/server.py serve
+Restart=on-failure
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sabdigital
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+```
+
+4. Start and enable the service. Expose HTTPS through a reverse proxy such as Caddy with this Caddyfile. The application binds to loopback. Do not configure a file server for the project root.
+
+```
+example.org {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8000
+}
+```
+
+5. Check TLS, redirects, firewall, request limits, hosting logs and profile links. Verify the domain in Google Search Console using its DNS record and submit `https://example.org/sitemap.xml`. The sitemap lists top-level HTML pages. Profiles request no indexing. With SAB_ANALYTICS=1, `python backend/server.py stats` reports successful HTML GET requests by UTC day and path, including bots. Counts omit query strings, IP addresses and cookies. Host or proxy logs are separate.
+6. Run `python backend/server.py backup` to write and verify a dated SQLite snapshot. Sample daily cron entry for the service account follows.
+
+```cron
+15 2 * * * SAB_DATA=/var/lib/sabdigital /srv/sabdigital/.venv/bin/python /srv/sabdigital/backend/server.py backup
+```
+
+Monitor disk space and backup failures. Rotate snapshots, encrypt off-host copies, and keep separately protected source files. Test restoration in isolation. To restore, stop the service, preserve the existing data directory, place the verified snapshot as `profiles.sqlite3` in a fresh private directory, assign correct ownership and permissions, point SAB_DATA there and restart. Check disabled profiles and removal requests before reopening access.
+
+The package configures no live domain, mailbox, certificates, external accounts or scheduled jobs by itself.
